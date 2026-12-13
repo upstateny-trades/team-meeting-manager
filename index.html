@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in - Team Meeting Manager</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .loginwrap{max-width:400px;margin:8vh auto 0;padding:0 16px}
+  .loginwrap .card{padding:28px 26px}
+  .loginbrand{text-align:center;margin-bottom:18px}
+  .loginbrand .t{font-size:1.35rem;font-weight:700}
+  .loginbrand .s{color:var(--muted);font-size:.88rem;margin-top:4px}
+</style>
+</head>
+<body>
+<div class="loginwrap">
+  <div class="loginbrand">
+    <div class="t">Team Meeting Manager</div>
+    <div class="s">Sign in to manage your team and meetings</div>
+  </div>
+  <div class="card">
+    <label for="em">Email</label>
+    <input type="email" id="em" autocomplete="username" inputmode="email">
+    <label for="pw">Password</label>
+    <input type="password" id="pw" autocomplete="current-password">
+    <div class="notice err" id="badpw">Wrong email or password.</div>
+    <div style="margin-top:18px"><button class="btn" id="loginBtn" style="width:100%">Log in</button></div>
+  </div>
+</div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+$('badpw').style.display='none';
+if(auth&&auth.access_token){
+  (auth.expires_at>Date.now()?Promise.resolve():refresh().catch(function(){}))
+    .then(function(){if(auth)location.href='dashboard.html'});
+}
+function go(){
+  var em=$('em').value.trim(),pw=$('pw').value;
+  $('badpw').style.display='none';
+  if(!em||!pw){$('badpw').textContent='Enter your email and password.';$('badpw').style.display='block';return}
+  var b=$('loginBtn');b.disabled=true;b.textContent='Logging in...';
+  login(em,pw).then(function(){
+    audit('login',{});
+    location.href='dashboard.html';
+  }).catch(function(e){
+    $('badpw').textContent='Wrong email or password.';
+    $('badpw').style.display='block';
+    b.disabled=false;b.textContent='Log in';
+  });
+}
+$('loginBtn').onclick=go;
+$('pw').addEventListener('keydown',function(e){if(e.key==='Enter')go()});
+$('em').addEventListener('keydown',function(e){if(e.key==='Enter')go()});
+$('em').focus();
+</script>
+</body>
+</html>
