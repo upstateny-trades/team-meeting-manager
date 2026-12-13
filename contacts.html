@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contacts - Team Meeting Manager</title>
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+<nav class="topnav" id="topnav"></nav>
+<div class="wrap">
+
+  <div class="sectionhead">
+    <h1 style="margin:0">Contacts</h1>
+    <div class="btnrow">
+      <button class="btn small ghost" id="groupsBtn">Manage groups</button>
+      <button class="btn small ghost" id="importBtn">Import from Excel / CSV</button>
+      <button class="btn small" id="addBtn">+ Add contact</button>
+    </div>
+  </div>
+
+  <div class="searchbar">
+    <input type="text" id="q" placeholder="Search by name, phone, email or note..." autocomplete="off">
+    <select id="groupFilter" style="max-width:200px"><option value="">All groups</option></select>
+    <select id="statusFilter" style="max-width:150px">
+      <option value="">All statuses</option>
+      <option value="active">Active</option>
+      <option value="inactive">Inactive</option>
+    </select>
+  </div>
+
+  <div id="listBody"><div class="empty">Loading...</div></div>
+
+</div>
+
+<!-- Add / edit contact modal -->
+<div class="modalbg" id="contactModal">
+  <div class="modal">
+    <h2 id="cmTitle">Add contact</h2>
+    <div class="notice err" id="cmErr"></div>
+    <div class="notice warn" id="cmDup"></div>
+    <div class="twocol">
+      <div><label for="cf_first">First name</label><input type="text" id="cf_first" autocomplete="off"></div>
+      <div><label for="cf_last">Last name</label><input type="text" id="cf_last" autocomplete="off"></div>
+    </div>
+    <div class="twocol">
+      <div><label for="cf_phone">Mobile phone</label><input type="tel" id="cf_phone" placeholder="(845) 555-0123" autocomplete="off"></div>
+      <div><label for="cf_email">Email (optional)</label><input type="email" id="cf_email" autocomplete="off"></div>
+    </div>
+    <label>Groups</label>
+    <div class="groupchecks" id="cf_groups"></div>
+    <label for="cf_notes">Personal notes</label>
+    <textarea id="cf_notes" rows="2"></textarea>
+    <div class="checkrow"><input type="checkbox" id="cf_active" checked><label for="cf_active">Active team member</label></div>
+
+    <h3 style="margin-top:16px">Text message (SMS) permission</h3>
+    <div class="checkrow"><input type="checkbox" id="cf_consent"><label for="cf_consent">This person agreed to receive text messages</label></div>
+    <div class="twocol" id="consentDetails" style="display:none">
+      <div><label for="cf_consent_date">Consent date</label><input type="date" id="cf_consent_date"></div>
+      <div><label for="cf_consent_method">How consent was given</label>
+        <select id="cf_consent_method">
+          <option value="">Choose...</option>
+          <option>In person</option>
+          <option>By text message</option>
+          <option>By phone call</option>
+          <option>Written form</option>
+          <option>Other</option>
+        </select>
+      </div>
+    </div>
+    <div class="checkrow"><input type="checkbox" id="cf_optout"><label for="cf_optout">Opted out - do not send text messages</label></div>
+
+    <div class="checkrow" id="dupOverrideRow" style="display:none"><input type="checkbox" id="cf_dupok"><label for="cf_dupok">Add anyway even though the phone number is already in use</label></div>
+
+    <div class="btnrow" style="margin-top:18px;justify-content:flex-end">
+      <button class="btn ghost" id="cmCancel">Cancel</button>
+      <button class="btn" id="cmSave">Save contact</button>
+    </div>
+  </div>
+</div>
+
+<!-- Groups modal -->
+<div class="modalbg" id="groupsModal">
+  <div class="modal">
+    <h2>Groups</h2>
+    <p class="muted small">Organize contacts into groups like Main Team, New Members or Managers. A person can belong to several groups.</p>
+    <div class="notice err" id="gmErr"></div>
+    <div id="groupsList"></div>
+    <div class="btnrow" style="margin-top:12px">
+      <input type="text" id="newGroupName" placeholder="New group name" style="flex:1;min-width:160px">
+      <button class="btn small" id="addGroupBtn">Add group</button>
+    </div>
+    <div class="btnrow" style="margin-top:18px;justify-content:flex-end">
+      <button class="btn ghost" id="gmClose">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Import modal -->
+<div class="modalbg" id="importModal">
+  <div class="modal" style="max-width:680px">
+    <h2>Import contacts from Excel or CSV</h2>
+    <p class="muted small">Choose a .csv, .xlsx or .xls file. Column names like First name, Last name, Phone, Email, Group and Notes are recognized automatically.</p>
+    <div class="notice err" id="imErr"></div>
+    <input type="file" id="imFile" accept=".csv,.xlsx,.xls">
+    <div id="imPreview" style="margin-top:12px"></div>
+    <div class="btnrow" style="margin-top:18px;justify-content:flex-end">
+      <button class="btn ghost" id="imCancel">Cancel</button>
+      <button class="btn" id="imRun" disabled>Import</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+renderNav('contacts');
+
+var CONTACTS=[],GROUPS=[],MEMBERSHIPS=[]; /* memberships: {contact_id, group_id} */
+var editingId=null;
+
+requireAuth().then(function(){return reloadAll()});
+
+function reloadAll(){
+  return Promise.all([
+    api('contacts?select=*&order=first_name.asc,last_name.asc&limit=10000'),
+    api('groups?select=*&order=name.asc&limit=1000'),
+    api('contact_groups?select=contact_id,group_id&limit=10000')
+  ]).then(function(r){
+    CONTACTS=r[0]||[];GROUPS=r[1]||[];MEMBERSHIPS=r[2]||[];
+    renderGroupFilter();
+    renderList();
+  }).catch(function(e){
+    $('listBody').innerHTML='<div class="empty">Could not load contacts: '+esc(e.message)+'</div>';
+  });
+}
+
+function groupsOf(cid){
+  var ids=MEMBERSHIPS.filter(function(m){return m.contact_id===cid}).map(function(m){return m.group_id});
+  return GROUPS.filter(function(g){return ids.indexOf(g.id)>=0});
+}
+
+function renderGroupFilter(){
+  var sel=$('groupFilter'),cur=sel.value;
+  sel.innerHTML='<option value="">All groups</option>'+GROUPS.map(function(g){
+    return '<option value="'+esc(g.id)+'">'+esc(g.name)+'</option>';
+  }).join('');
+  sel.value=cur;
+}
+
+function renderList(){
+  var q=($('q').value||'').trim().toLowerCase();
+  var gf=$('groupFilter').value;
+  var sf=$('statusFilter').value;
+  var rows=CONTACTS.filter(function(c){
+    if(sf==='active'&&!c.active)return false;
+    if(sf==='inactive'&&c.active)return false;
+    if(gf&&groupsOf(c.id).map(function(g){return g.id}).indexOf(gf)<0)return false;
+    if(!q)return true;
+    var hay=(c.first_name+' '+c.last_name+' '+c.phone+' '+(c.email||'')+' '+(c.notes||'')).toLowerCase();
+    return hay.indexOf(q)>=0;
+  });
+  if(!rows.length){
+    $('listBody').innerHTML='<div class="empty">'+(CONTACTS.length?'No contacts match this search.':'No contacts yet. Tap "+ Add contact" to add your first team member, or import a list.')+'</div>';
+    return;
+  }
+  var h='';
+  rows.forEach(function(c){
+    var gs=groupsOf(c.id);
+    var badges='';
+    if(!c.active)badges+='<span class="badge">Inactive</span>';
+    if(c.sms_opted_out)badges+='<span class="badge err">Opted out</span>';
+    else if(c.sms_consent)badges+='<span class="badge ok">SMS OK</span>';
+    h+='<div class="contactrow" data-id="'+esc(c.id)+'">'+
+      '<div class="avatar">'+esc(initials(c))+'</div>'+
+      '<div class="who"><div class="name">'+esc(fullName(c))+'</div>'+
+      '<div class="meta">'+esc(fmtPhone(c.phone))+(c.email?' · '+esc(c.email):'')+
+      (gs.length?' · '+gs.map(function(g){return esc(g.name)}).join(', '):'')+'</div></div>'+
+      '<div class="flags">'+badges+'</div>'+
+    '</div>';
+  });
+  $('listBody').innerHTML=h;
+  Array.prototype.forEach.call(document.querySelectorAll('.contactrow'),function(el){
+    el.onclick=function(){location.href='contact.html?id='+encodeURIComponent(el.getAttribute('data-id'))};
+  });
+}
+
+$('q').addEventListener('input',renderList);
+$('groupFilter').addEventListener('change',renderList);
+$('statusFilter').addEventListener('change',renderList);
+
+/* ---------- add / edit contact ---------- */
+function openModal(id){$(id).classList.add('open')}
+function closeModal(id){$(id).classList.remove('open')}
+
+function fillGroupChecks(selectedIds){
+  selectedIds=selectedIds||[];
+  if(!GROUPS.length){
+    $('cf_groups').innerHTML='<span class="muted small">No groups yet - create them under "Manage groups".</span>';
+    return;
+  }
+  $('cf_groups').innerHTML=GROUPS.map(function(g){
+    var on=selectedIds.indexOf(g.id)>=0;
+    return '<span class="checkrow"><input type="checkbox" id="gchk_'+esc(g.id)+'"'+(on?' checked':'')+'><label for="gchk_'+esc(g.id)+'">'+esc(g.name)+'</label></span>';
+  }).join('');
+}
+
+function openContactModal(c){
+  editingId=c?c.id:null;
+  $('cmTitle').textContent=c?('Edit '+fullName(c)):'Add contact';
+  $('cmErr').style.display='none';$('cmErr').textContent='';
+  $('cmDup').style.display='none';$('cmDup').textContent='';
+  $('dupOverrideRow').style.display='none';$('cf_dupok').checked=false;
+  $('cf_first').value=c?c.first_name||'':'';
+  $('cf_last').value=c?c.last_name||'':'';
+  $('cf_phone').value=c?c.phone||'':'';
+  $('cf_email').value=c?c.email||'':'';
+  $('cf_notes').value=c?c.notes||'':'';
+  $('cf_active').checked=c?!!c.active:true;
+  $('cf_consent').checked=c?!!c.sms_consent:false;
+  $('cf_consent_date').value=c&&c.sms_consent_date?String(c.sms_consent_date).slice(0,10):'';
+  $('cf_consent_method').value=c?c.sms_consent_method||'':'';
+  $('cf_optout').checked=c?!!c.sms_opted_out:false;
+  $('consentDetails').style.display=$('cf_consent').checked?'grid':'none';
+  fillGroupChecks(c?groupsOf(c.id).map(function(g){return g.id}):[]);
+  openModal('contactModal');
+}
+
+$('cf_consent').addEventListener('change',function(){
+  $('consentDetails').style.display=this.checked?'grid':'none';
+  if(this.checked&&!$('cf_consent_date').value){
+    var d=new Date();
+    $('cf_consent_date').value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  }
+});
+
+$('addBtn').onclick=function(){openContactModal(null)};
+$('cmCancel').onclick=function(){closeModal('contactModal')};
+
+function cmError(t){var e=$('cmErr');e.textContent=t;e.style.display='block'}
+
+$('cmSave').onclick=function(){
+  var first=$('cf_first').value.trim(),last=$('cf_last').value.trim();
+  var phone=$('cf_phone').value.trim(),email=$('cf_email').value.trim();
+  if(!first&&!last)return cmError('Enter at least a first or last name.');
+  var digits=phoneDigits(phone);
+  if(phone&&digits.length<10)return cmError('That phone number looks too short. Use the full 10-digit mobile number.');
+
+  /* duplicate phone check */
+  if(digits){
+    var dup=CONTACTS.filter(function(c){
+      return c.phone_digits&&c.phone_digits===digits&&c.id!==editingId;
+    });
+    if(dup.length&&!$('cf_dupok').checked){
+      var d=$('cmDup');
+      d.textContent='This phone number already belongs to '+dup.map(fullName).join(', ')+'.';
+      d.style.display='block';
+      $('dupOverrideRow').style.display='flex';
+      return;
+    }
+  }
+
+  var rec={
+    first_name:first,last_name:last,
+    phone:phone,phone_digits:digits,
+    email:email,
+    notes:$('cf_notes').value.trim(),
+    active:$('cf_active').checked,
+    sms_consent:$('cf_consent').checked,
+    sms_consent_date:$('cf_consent').checked&&$('cf_consent_date').value?$('cf_consent_date').value:null,
+    sms_consent_method:$('cf_consent').checked?$('cf_consent_method').value:'',
+    sms_opted_out:$('cf_optout').checked,
+    updated_at:new Date().toISOString()
+  };
+  var b=$('cmSave');b.disabled=true;b.textContent='Saving...';
+
+  var selGroups=GROUPS.filter(function(g){
+    var el=$('gchk_'+g.id);return el&&el.checked;
+  }).map(function(g){return g.id});
+
+  var savedId=editingId;
+  var write=editingId
+    ?api('contacts?id=eq.'+encodeURIComponent(editingId),{method:'PATCH',body:rec,headers:{Prefer:'return=minimal'}})
+    :api('contacts',{method:'POST',body:rec,headers:{Prefer:'return=representation'}}).then(function(r){savedId=r[0].id});
+
+  write.then(function(){
+    /* replace group memberships */
+    var del=editingId
+      ?api('contact_groups?contact_id=eq.'+encodeURIComponent(editingId),{method:'DELETE'})
+      :Promise.resolve();
+    return del.then(function(){
+      if(!selGroups.length)return;
+      var rows=selGroups.map(function(gid){return {contact_id:savedId,group_id:gid}});
+      return api('contact_groups',{method:'POST',body:rows,headers:{Prefer:'return=minimal'}});
+    });
+  }).then(function(){
+    audit(editingId?'contact_updated':'contact_added',{name:(first+' '+last).trim()});
+    closeModal('contactModal');
+    b.disabled=false;b.textContent='Save contact';
+    toast(editingId?'Contact updated':'Contact added');
+    return reloadAll();
+  }).catch(function(e){
+    b.disabled=false;b.textContent='Save contact';
+    cmError('Could not save: '+e.message);
+  });
+};
+
+/* ---------- groups ---------- */
+function renderGroupsList(){
+  if(!GROUPS.length){
+    $('groupsList').innerHTML='<div class="empty">No groups yet. Add your first one below.</div>';
+    return;
+  }
+  $('groupsList').innerHTML=GROUPS.map(function(g){
+    var n=MEMBERSHIPS.filter(function(m){return m.group_id===g.id}).length;
+    return '<div class="groupline"><span class="gname">'+esc(g.name)+'</span>'+
+      '<span class="muted small">'+n+' '+(n===1?'person':'people')+'</span>'+
+      '<button class="btn small danger" data-delg="'+esc(g.id)+'">Delete</button></div>';
+  }).join('');
+  Array.prototype.forEach.call(document.querySelectorAll('[data-delg]'),function(b){
+    b.onclick=function(){
+      var gid=b.getAttribute('data-delg');
+      var g=GROUPS.filter(function(x){return x.id===gid})[0];
+      if(!confirm('Delete the group "'+(g?g.name:'')+'"? The people in it stay in your contacts.'))return;
+      api('groups?id=eq.'+encodeURIComponent(gid),{method:'DELETE'}).then(function(){
+        audit('group_deleted',{name:g?g.name:gid});
+        toast('Group deleted');
+        return reloadAll().then(renderGroupsList);
+      }).catch(function(e){$('gmErr').textContent=e.message;$('gmErr').style.display='block'});
+    };
+  });
+}
+
+$('groupsBtn').onclick=function(){
+  $('gmErr').style.display='none';
+  renderGroupsList();
+  openModal('groupsModal');
+};
+$('gmClose').onclick=function(){closeModal('groupsModal')};
+$('addGroupBtn').onclick=function(){
+  var name=$('newGroupName').value.trim();
+  if(!name)return;
+  api('groups',{method:'POST',body:{name:name},headers:{Prefer:'return=minimal'}}).then(function(){
+    audit('group_added',{name:name});
+    $('newGroupName').value='';
+    return reloadAll().then(renderGroupsList);
+  }).catch(function(e){$('gmErr').textContent=e.message;$('gmErr').style.display='block'});
+};
+
+/* ---------- import ---------- */
+var importRows=[];
+
+$('importBtn').onclick=function(){
+  $('imErr').style.display='none';$('imErr').textContent='';
+  $('imFile').value='';$('imPreview').innerHTML='';$('imRun').disabled=true;
+  importRows=[];
+  openModal('importModal');
+};
+$('imCancel').onclick=function(){closeModal('importModal')};
+
+function normHeader(h){
+  return String(h||'').toLowerCase().replace(/[^a-z]/g,'');
+}
+function pick(row,keys){
+  for(var k in row){
+    var n=normHeader(k);
+    if(keys.indexOf(n)>=0)return String(row[k]==null?'':row[k]).trim();
+  }
+  return '';
+}
+
+$('imFile').addEventListener('change',function(){
+  var f=this.files[0];
+  if(!f)return;
+  $('imErr').style.display='none';
+  var reader=new FileReader();
+  reader.onload=function(ev){
+    try{
+      var wb=XLSX.read(ev.target.result,{type:'array'});
+      var sheet=wb.Sheets[wb.SheetNames[0]];
+      var rows=XLSX.utils.sheet_to_json(sheet,{defval:''});
+      if(!rows.length)throw new Error('That file looks empty.');
+      importRows=rows.map(function(r){
+        var phone=pick(r,['phone','mobile','cell','phonenumber','mobilenumber','cellphone','telephone']);
+        var grp=pick(r,['group','team','groups']);
+        return {
+          first_name:pick(r,['firstname','first','givenname']),
+          last_name:pick(r,['lastname','last','surname','familyname']),
+          phone:phone,
+          phone_digits:phoneDigits(phone),
+          email:pick(r,['email','emailaddress','mail']),
+          notes:pick(r,['notes','note','comments']),
+          group:grp
+        };
+      }).filter(function(r){return r.first_name||r.last_name||r.phone});
+      if(!importRows.length)throw new Error('No contacts found. Check that the first row has column names like First name, Last name, Phone.');
+
+      var dupes=importRows.filter(function(r){
+        return r.phone_digits&&CONTACTS.some(function(c){return c.phone_digits&&c.phone_digits===r.phone_digits});
+      });
+      var h='<p><b>'+importRows.length+'</b> contacts found'+
+        (dupes.length?' - <span class="badge warn">'+dupes.length+' already in your contacts (will be skipped)</span>':'')+'</p>';
+      h+='<div class="tblwrap" style="max-height:260px;overflow-y:auto"><table class="tbl"><tr><th>Name</th><th>Phone</th><th>Email</th><th>Group</th></tr>';
+      importRows.slice(0,50).forEach(function(r){
+        h+='<tr><td>'+esc((r.first_name+' '+r.last_name).trim())+'</td><td>'+esc(fmtPhone(r.phone))+'</td><td>'+esc(r.email)+'</td><td>'+esc(r.group)+'</td></tr>';
+      });
+      if(importRows.length>50)h+='<tr><td colspan="4" class="muted">...and '+(importRows.length-50)+' more</td></tr>';
+      h+='</table></div>';
+      $('imPreview').innerHTML=h;
+      $('imRun').disabled=false;
+    }catch(e){
+      $('imErr').textContent=e.message;$('imErr').style.display='block';
+      $('imPreview').innerHTML='';$('imRun').disabled=true;importRows=[];
+    }
+  };
+  reader.readAsArrayBuffer(f);
+});
+
+$('imRun').onclick=function(){
+  var b=$('imRun');b.disabled=true;b.textContent='Importing...';
+  var added=0,skipped=0,failed=0;
+  var seen={};
+  CONTACTS.forEach(function(c){if(c.phone_digits)seen[c.phone_digits]=1});
+
+  var chain=Promise.resolve();
+  importRows.forEach(function(r){
+    chain=chain.then(function(){
+      if(r.phone_digits&&seen[r.phone_digits]){skipped++;return}
+      if(r.phone_digits)seen[r.phone_digits]=1;
+      return api('contacts',{method:'POST',body:{
+        first_name:r.first_name,last_name:r.last_name,
+        phone:r.phone,phone_digits:r.phone_digits,
+        email:r.email,notes:r.notes,active:true
+      },headers:{Prefer:'return=representation'}}).then(function(ins){
+        added++;
+        var cid=ins[0].id;
+        if(!r.group)return;
+        /* assign to a group, creating it if needed */
+        var gname=r.group;
+        var g=GROUPS.filter(function(x){return x.name.toLowerCase()===gname.toLowerCase()})[0];
+        var getG=g?Promise.resolve(g)
+          :api('groups',{method:'POST',body:{name:gname},headers:{Prefer:'return=representation'}}).then(function(gr){g=gr[0];GROUPS.push(g);return g});
+        return getG.then(function(gg){
+          return api('contact_groups',{method:'POST',body:{contact_id:cid,group_id:gg.id},headers:{Prefer:'return=minimal'}}).catch(function(){});
+        });
+      }).catch(function(){failed++});
+    });
+  });
+  chain.then(function(){
+    audit('contacts_imported',{added:added,skipped_duplicates:skipped,failed:failed});
+    closeModal('importModal');
+    toast('Imported '+added+', skipped '+skipped+' duplicates'+(failed?', '+failed+' failed':''));
+    return reloadAll();
+  });
+};
+</script>
+</body>
+</html>
