@@ -12,6 +12,45 @@
   <p><a href="meetings.html">&larr; Meetings</a></p>
   <div id="body"><div class="empty">Loading...</div></div>
 </div>
+<div class="modalbg" id="editModal">
+  <div class="modal">
+    <h2>Edit meeting</h2>
+    <div class="notice err" id="emErr"></div>
+    <label for="em_title">Meeting title</label>
+    <input type="text" id="em_title">
+    <div class="twocol">
+      <div><label for="em_date">Date</label><input type="date" id="em_date"></div>
+      <div><label for="em_time">Start time</label><input type="time" id="em_time"></div>
+    </div>
+    <div class="twocol">
+      <div><label for="em_duration">Duration</label>
+        <select id="em_duration">
+          <option value="30">30 minutes</option>
+          <option value="45">45 minutes</option>
+          <option value="60">1 hour</option>
+          <option value="90">1.5 hours</option>
+          <option value="120">2 hours</option>
+        </select>
+      </div>
+      <div><label for="em_tz">Time zone</label>
+        <select id="em_tz">
+          <option value="America/New_York">Eastern (New York)</option>
+          <option value="America/Chicago">Central (Chicago)</option>
+          <option value="America/Denver">Mountain (Denver)</option>
+          <option value="America/Los_Angeles">Pacific (Los Angeles)</option>
+          <option value="Europe/London">London</option>
+          <option value="Asia/Jerusalem">Jerusalem</option>
+        </select>
+      </div>
+    </div>
+    <label for="em_desc">Description</label><textarea id="em_desc" rows="2"></textarea>
+    <label for="em_agenda">Agenda</label><textarea id="em_agenda" rows="2"></textarea>
+    <div class="btnrow" style="margin-top:14px;justify-content:flex-end">
+      <button class="btn ghost" id="emCancel">Cancel</button>
+      <button class="btn" id="emSave">Save changes</button>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 <script src="config.js?v=20261213a"></script>
 <script src="app.js?v=20261213a"></script>
@@ -31,6 +70,7 @@ function load(){
     var m=r[0][0];
     var recipIds=(r[1]||[]).map(function(x){return x.contact_id});
     var messages=r[2]||[];
+    window._recipCount=recipIds.length;
 
     var render=function(contacts){
       var byId={};contacts.forEach(function(c){byId[c.id]=c});
@@ -42,6 +82,7 @@ function load(){
           (m.recurrence==='weekly'?' · <span class="badge info">Weekly</span>':'')+'</p></div>'+
           '<span class="badge '+(m.status==='scheduled'?'ok':'err')+'">'+esc(m.status)+'</span>'+
         '</div>'+
+        (m.status==='scheduled'?'<div class="btnrow" style="margin-top:10px"><button class="btn small ghost" id="editBtn">Edit meeting</button><button class="btn small danger" id="cancelBtn">Cancel meeting</button></div>':'')+
         '<dl class="kv" style="margin-top:12px">'+
           '<dt>Zoom link</dt><dd>'+(m.zoom_join_url?'<a href="'+esc(m.zoom_join_url)+'" target="_blank" rel="noopener">'+esc(m.zoom_join_url)+'</a>':'<span class="muted">not created yet</span>')+'</dd>'+
           (m.description?'<dt>Description</dt><dd>'+esc(m.description)+'</dd>':'')+
@@ -91,6 +132,25 @@ function load(){
 
       $('body').innerHTML=h;
 
+      var editBtn=$('editBtn');
+      if(editBtn)editBtn.onclick=function(){openEdit(m)};
+      var cancelBtn=$('cancelBtn');
+      if(cancelBtn)cancelBtn.onclick=function(){
+        if(!confirm('Cancel "'+m.title+'"? The Zoom meeting will be deleted. The record and message history stay here.'))return;
+        var notify=recipIds.length&&confirm('Also send a cancellation text to the '+recipIds.length+' invited '+(recipIds.length===1?'person':'people')+'?');
+        cancelBtn.disabled=true;cancelBtn.textContent='Canceling...';
+        edgeCall('zoom-update-meeting',{meeting_id:mid,action:'cancel'}).then(function(j){
+          if(j&&j.ok){
+            audit('meeting_canceled',{meeting_id:mid,title:m.title,notify:!!notify});
+            if(notify){alert('Meeting canceled. Text invitations are not connected yet, so no cancellation texts were sent.')}
+            location.reload();
+          }else{
+            cancelBtn.disabled=false;cancelBtn.textContent='Cancel meeting';
+            alert('Could not cancel: '+((j&&j.error)||'unknown error'));
+          }
+        });
+      };
+
       var retry=$('retryZoom');
       if(retry)retry.onclick=function(){
         retry.disabled=true;$('retryMsg').textContent='Creating...';
@@ -111,6 +171,57 @@ function load(){
   }).catch(function(e){
     $('body').innerHTML='<div class="empty">Could not load this meeting: '+esc(e.message)+'</div>';
   });
+}
+
+function edgeCall(fn,payload){
+  return fetch(SUPABASE_URL+'/functions/v1/'+fn,{
+    method:'POST',
+    headers:{Authorization:'Bearer '+auth.access_token,apikey:SUPABASE_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify(payload)
+  }).then(function(r){return r.json()});
+}
+
+$('emCancel').onclick=function(){$('editModal').classList.remove('open')};
+$('emSave').onclick=function(){
+  var changes={
+    title:$('em_title').value.trim(),
+    meeting_date:$('em_date').value,
+    start_time:$('em_time').value,
+    duration_minutes:+$('em_duration').value,
+    timezone:$('em_tz').value,
+    description:$('em_desc').value.trim(),
+    agenda:$('em_agenda').value.trim()
+  };
+  if(!changes.title||!changes.meeting_date||!changes.start_time){
+    var e=$('emErr');e.textContent='Title, date and time are required.';e.style.display='block';return;
+  }
+  var timeChanged=(window._editM&&(changes.meeting_date!==window._editM.meeting_date||changes.start_time!==(window._editM.start_time||'').slice(0,5)));
+  var notify=timeChanged&&window._recipCount&&confirm('The date or time changed. Notify the '+window._recipCount+' invited '+(window._recipCount===1?'person':'people')+' by text?');
+  var b=$('emSave');b.disabled=true;b.textContent='Saving...';
+  edgeCall('zoom-update-meeting',{meeting_id:mid,action:'update',changes:changes}).then(function(j){
+    b.disabled=false;b.textContent='Save changes';
+    if(j&&j.ok){
+      audit('meeting_updated',{meeting_id:mid,notify:!!notify});
+      $('editModal').classList.remove('open');
+      if(notify){alert('Meeting updated. Text invitations are not connected yet, so no update texts were sent.')}
+      location.reload();
+    }else{
+      var e=$('emErr');e.textContent='Could not save: '+((j&&j.error)||'unknown error');e.style.display='block';
+    }
+  });
+};
+
+function openEdit(m){
+  window._editM=m;
+  $('editModal').classList.add('open');
+  $('em_title').value=m.title||'';
+  $('em_date').value=m.meeting_date||'';
+  $('em_time').value=(m.start_time||'').slice(0,5);
+  $('em_duration').value=String(m.duration_minutes||60);
+  $('em_tz').value=m.timezone||'America/New_York';
+  $('em_desc').value=m.description||'';
+  $('em_agenda').value=m.agenda||'';
+  $('emErr').style.display='none';
 }
 </script>
 </body>
