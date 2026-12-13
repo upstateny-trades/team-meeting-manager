@@ -78,8 +78,9 @@ function api(path,opts){
     }).then(function(r){
       if(r.status===401){saveAuth(null);location.href='index.html';throw new Error('Session expired')}
       if(r.status===204)return null;
-      return r.json().then(function(j){
-        if(!r.ok)throw new Error(j.message||j.hint||j.error||('Request failed ('+r.status+')'));
+      return r.text().then(function(t){
+        var j=t?JSON.parse(t):null;
+        if(!r.ok)throw new Error((j&&(j.message||j.hint||j.error))||('Request failed ('+r.status+')'));
         return j;
       });
     });
