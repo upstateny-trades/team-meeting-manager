@@ -79,7 +79,8 @@
       <p><b>Meeting created.</b></p>
       <p>Zoom join link: <a id="doneLink" href="#" target="_blank" rel="noopener"></a></p>
       <div class="btnrow">
-        <a class="btn small" id="doneOpen" href="#">Open meeting</a>
+        <a class="btn small" id="doneSend" href="#">Send invitations</a>
+        <a class="btn small ghost" id="doneOpen" href="#">Open meeting</a>
         <a class="btn small ghost" href="dashboard.html">Back to dashboard</a>
       </div>
     </div>
@@ -215,6 +216,7 @@ $('createBtn').onclick=function(){
       return;
     }
     audit('meeting_created',{meeting_id:meetingId,title:title});
+    $('doneSend').href='send.html?id='+encodeURIComponent(meetingId);
     $('doneLink').href=res.body.join_url;
     $('doneLink').textContent=res.body.join_url;
     $('doneOpen').href='meeting.html?id='+encodeURIComponent(meetingId);
