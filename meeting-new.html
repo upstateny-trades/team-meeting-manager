@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>New meeting - Team Meeting Manager</title>
+<link rel="stylesheet" href="styles.css?v=20261213a">
+</head>
+<body>
+<nav class="topnav" id="topnav"></nav>
+<div class="wrap">
+  <p><a href="meetings.html">&larr; Meetings</a></p>
+  <h1>Create a new meeting</h1>
+
+  <div id="zoomGate" style="display:none">
+    <div class="card">
+      <h2>Connect Zoom first</h2>
+      <p class="muted">Meetings get a real Zoom link from your own Zoom account. Connect it on the Meetings page first - it takes a minute and your Zoom password is never asked for or stored here.</p>
+      <a class="btn" href="meetings.html">Go to Zoom connection</a>
+    </div>
+  </div>
+
+  <div id="formWrap" style="display:none">
+  <div class="card">
+    <div class="notice err" id="formErr"></div>
+    <label for="m_title">Meeting title</label>
+    <input type="text" id="m_title" placeholder="Weekly team meeting">
+    <div class="twocol">
+      <div><label for="m_date">Date</label><input type="date" id="m_date"></div>
+      <div><label for="m_time">Start time</label><input type="time" id="m_time"></div>
+    </div>
+    <div class="twocol">
+      <div><label for="m_duration">Duration</label>
+        <select id="m_duration">
+          <option value="30">30 minutes</option>
+          <option value="45">45 minutes</option>
+          <option value="60" selected>1 hour</option>
+          <option value="90">1.5 hours</option>
+          <option value="120">2 hours</option>
+        </select>
+      </div>
+      <div><label for="m_tz">Time zone</label>
+        <select id="m_tz">
+          <option value="America/New_York" selected>Eastern (New York)</option>
+          <option value="America/Chicago">Central (Chicago)</option>
+          <option value="America/Denver">Mountain (Denver)</option>
+          <option value="America/Los_Angeles">Pacific (Los Angeles)</option>
+          <option value="Europe/London">London</option>
+          <option value="Asia/Jerusalem">Jerusalem</option>
+        </select>
+      </div>
+    </div>
+    <label>Meeting type</label>
+    <div class="btnrow">
+      <span class="checkrow"><input type="radio" name="mtype" id="mt_once" checked><label for="mt_once">One-time meeting</label></span>
+      <span class="checkrow"><input type="radio" name="mtype" id="mt_weekly"><label for="mt_weekly">Recurring - every week, same day and time</label></span>
+    </div>
+    <label for="m_desc">Meeting description</label>
+    <textarea id="m_desc" rows="2" placeholder="What is this meeting about?"></textarea>
+    <label for="m_agenda">Agenda or special information</label>
+    <textarea id="m_agenda" rows="2" placeholder="Topics, links, anything participants should know"></textarea>
+  </div>
+
+  <div class="card">
+    <h2>Who should be invited?</h2>
+    <p class="muted small">Invitations are sent by personalized text message to each selected person in the next step.</p>
+    <div id="recipGroups"></div>
+    <div id="recipList" style="margin-top:8px"></div>
+    <p class="hint" id="recipCount"></p>
+  </div>
+
+  <div class="card">
+    <h2>Create</h2>
+    <p class="muted small">This creates the meeting, generates a real Zoom link through your connected Zoom account, and saves everything. Sending invitations comes next.</p>
+    <div class="notice err" id="createErr"></div>
+    <div class="notice ok" id="createOk"></div>
+    <button class="btn big" id="createBtn">CREATE MEETING</button>
+    <div id="doneBox" style="display:none">
+      <p><b>Meeting created.</b></p>
+      <p>Zoom join link: <a id="doneLink" href="#" target="_blank" rel="noopener"></a></p>
+      <div class="btnrow">
+        <a class="btn small" id="doneOpen" href="#">Open meeting</a>
+        <a class="btn small ghost" href="dashboard.html">Back to dashboard</a>
+      </div>
+    </div>
+  </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="config.js?v=20261213a"></script>
+<script src="app.js?v=20261213a"></script>
+<script>
+renderNav('meetings');
+var CONTACTS=[],GROUPS=[],MEMBERSHIPS=[];
+var zoomConnected=false;
+
+requireAuth().then(init);
+
+function init(){
+  Promise.all([
+    api('integration_settings?provider=eq.zoom&select=status,account_label&limit=1'),
+    api('contacts?select=id,first_name,last_name,phone_digits,active,sms_consent,sms_opted_out&order=first_name.asc&limit=10000'),
+    api('groups?select=*&order=name.asc'),
+    api('contact_groups?select=contact_id,group_id&limit=10000')
+  ]).then(function(r){
+    var z=r[0]||[];
+    zoomConnected=!!(z.length&&z[0].status==='connected');
+    CONTACTS=r[1]||[];GROUPS=r[2]||[];MEMBERSHIPS=r[3]||[];
+    if(!zoomConnected){$('zoomGate').style.display='block';return}
+    $('formWrap').style.display='block';
+    var d=new Date();
+    $('m_date').value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+    $('m_time').value='20:00';
+    renderRecipients();
+  }).catch(function(e){
+    $('zoomGate').style.display='block';
+    $('zoomGate').querySelector('p').textContent='Could not check the Zoom connection: '+e.message;
+  });
+}
+
+function groupsOf(cid){
+  var ids=MEMBERSHIPS.filter(function(m){return m.contact_id===cid}).map(function(m){return m.group_id});
+  return ids;
+}
+
+function renderRecipients(){
+  var active=CONTACTS.filter(function(c){return c.active});
+  if(!active.length){
+    $('recipGroups').innerHTML='<div class="empty">No contacts yet - add your team on the Contacts page first.</div>';
+    $('recipList').innerHTML='';
+    $('createBtn').disabled=true;
+    return;
+  }
+  /* group selectors */
+  $('recipGroups').innerHTML=GROUPS.map(function(g){
+    return '<span class="checkrow" style="display:inline-flex;margin-right:16px"><input type="checkbox" id="gsel_'+esc(g.id)+'"><label for="gsel_'+esc(g.id)+'">Everyone in <b>'+esc(g.name)+'</b></label></span>';
+  }).join('');
+  GROUPS.forEach(function(g){
+    $('gsel_'+g.id).addEventListener('change',function(){
+      var on=this.checked;
+      active.forEach(function(c){
+        if(groupsOf(c.id).indexOf(g.id)>=0){var el=$('rc_'+c.id);if(el)el.checked=on}
+      });
+      updateCount();
+    });
+  });
+  /* individual contacts */
+  var h='';
+  active.forEach(function(c){
+    var warn=c.sms_opted_out?' <span class="badge err">opted out</span>':(!c.phone_digits?' <span class="badge warn">no phone</span>':'');
+    h+='<span class="checkrow" style="display:inline-flex;min-width:44%;margin-right:10px">'+
+      '<input type="checkbox" id="rc_'+esc(c.id)+'" data-cid="'+esc(c.id)+'">'+
+      '<label for="rc_'+esc(c.id)+'">'+esc(fullName(c))+warn+'</label></span>';
+  });
+  $('recipList').innerHTML=h;
+  Array.prototype.forEach.call(document.querySelectorAll('#recipList input[type=checkbox]'),function(el){
+    el.addEventListener('change',updateCount);
+  });
+  updateCount();
+}
+
+function selectedContacts(){
+  return CONTACTS.filter(function(c){var el=$('rc_'+c.id);return el&&el.checked});
+}
+function updateCount(){
+  var n=selectedContacts().length;
+  $('recipCount').textContent=n+' '+(n===1?'person':'people')+' selected';
+}
+
+function showErr(id,t){var e=$(id);e.textContent=t;e.style.display='block'}
+
+$('createBtn').onclick=function(){
+  $('formErr').style.display='none';$('createErr').style.display='none';$('createOk').style.display='none';
+  var title=$('m_title').value.trim();
+  if(!title)return showErr('formErr','Give the meeting a title.');
+  if(!$('m_date').value)return showErr('formErr','Choose a date.');
+  if(!$('m_time').value)return showErr('formErr','Choose a start time.');
+  var recipients=selectedContacts();
+
+  var b=$('createBtn');b.disabled=true;b.textContent='Creating meeting...';
+
+  var rec={
+    title:title,
+    meeting_date:$('m_date').value,
+    start_time:$('m_time').value,
+    duration_minutes:+$('m_duration').value,
+    timezone:$('m_tz').value,
+    description:$('m_desc').value.trim(),
+    agenda:$('m_agenda').value.trim(),
+    recurrence:$('mt_weekly').checked?'weekly':'once',
+    status:'scheduled'
+  };
+  var meetingId=null;
+  api('meetings',{method:'POST',body:rec,headers:{Prefer:'return=representation'}}).then(function(r){
+    meetingId=r[0].id;
+    if(!recipients.length)return;
+    var rows=recipients.map(function(c){return {meeting_id:meetingId,contact_id:c.id}});
+    return api('meeting_recipients',{method:'POST',body:rows,headers:{Prefer:'return=minimal'}});
+  }).then(function(){
+    /* create the real Zoom meeting through the edge function */
+    return fetch(SUPABASE_URL+'/functions/v1/zoom-create-meeting',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+auth.access_token,apikey:SUPABASE_KEY,'Content-Type':'application/json'},
+      body:JSON.stringify({meeting_id:meetingId})
+    }).then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})});
+  }).then(function(res){
+    b.disabled=false;b.textContent='CREATE MEETING';
+    if(!res.ok||!res.body.ok){
+      var em=(res.body&&res.body.error)||'Unknown error';
+      showErr('createErr','The meeting was saved, but the Zoom link could not be created: '+em+' You can retry from the meeting page.');
+      audit('meeting_created_zoom_failed',{meeting_id:meetingId,error:em});
+      $('doneOpen').href='meeting.html?id='+encodeURIComponent(meetingId);
+      $('doneBox').style.display='block';
+      $('doneLink').parentElement.style.display='none';
+      return;
+    }
+    audit('meeting_created',{meeting_id:meetingId,title:title});
+    $('doneLink').href=res.body.join_url;
+    $('doneLink').textContent=res.body.join_url;
+    $('doneOpen').href='meeting.html?id='+encodeURIComponent(meetingId);
+    b.style.display='none';
+    $('createOk').textContent='Zoom meeting created and saved.';
+    $('doneBox').style.display='block';
+  }).catch(function(e){
+    b.disabled=false;b.textContent='CREATE MEETING';
+    showErr('createErr','Could not create the meeting: '+e.message);
+  });
+};
+</script>
+</body>
+</html>
