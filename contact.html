@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contact - Team Meeting Manager</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<nav class="topnav" id="topnav"></nav>
+<div class="wrap">
+  <p><a href="contacts.html">&larr; All contacts</a></p>
+  <div id="body"><div class="empty">Loading...</div></div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+renderNav('contacts');
+var cid=(location.search.match(/[?&]id=([^&]+)/)||[])[1];
+var CONTACT=null;
+
+if(!cid){$('body').innerHTML='<div class="empty">No contact selected.</div>'}
+else requireAuth().then(load);
+
+function load(){
+  Promise.all([
+    api('contacts?id=eq.'+encodeURIComponent(cid)+'&select=*'),
+    api('contact_groups?contact_id=eq.'+encodeURIComponent(cid)+'&select=group_id'),
+    api('groups?select=*&order=name.asc'),
+    api('messages?contact_id=eq.'+encodeURIComponent(cid)+'&select=id,meeting_id,kind,body,status,error,sent_at,created_at&order=created_at.desc&limit=200'),
+    api('meetings?select=id,title,meeting_date,start_time,timezone,status&order=meeting_date.desc&limit=500')
+  ]).then(function(r){
+    if(!r[0]||!r[0].length){$('body').innerHTML='<div class="empty">Contact not found.</div>';return}
+    CONTACT=r[0][0];
+    var memIds=(r[1]||[]).map(function(m){return m.group_id});
+    var groups=(r[2]||[]).filter(function(g){return memIds.indexOf(g.id)>=0});
+    var messages=r[3]||[];
+    var meetings=r[4]||[];
+    var byId={};meetings.forEach(function(m){byId[m.id]=m});
+    var invitedMeetingIds={};
+    messages.forEach(function(m){if(m.meeting_id)invitedMeetingIds[m.meeting_id]=1});
+    var invited=meetings.filter(function(m){return invitedMeetingIds[m.id]});
+
+    var c=CONTACT;
+    var consent='No';
+    if(c.sms_opted_out)consent='<span class="badge err">Opted out</span>';
+    else if(c.sms_consent)consent='<span class="badge ok">Yes</span>'+(c.sms_consent_date?' <span class="muted small">since '+esc(fmtDate(c.sms_consent_date))+(c.sms_consent_method?', '+esc(c.sms_consent_method):'')+'</span>':'');
+
+    var h='<div class="card">'+
+      '<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">'+
+        '<div class="avatar" style="width:56px;height:56px;font-size:1.2rem">'+esc(initials(c))+'</div>'+
+        '<div style="flex:1;min-width:180px"><h1 style="margin:0">'+esc(fullName(c))+'</h1>'+
+        '<div class="muted small">'+(c.active?'<span class="badge ok">Active</span>':'<span class="badge">Inactive</span>')+'</div></div>'+
+        '<button class="btn small ghost" id="editBtn">Edit</button>'+
+      '</div>'+
+      '<dl class="kv" style="margin-top:16px">'+
+        '<dt>Phone</dt><dd>'+(c.phone?esc(fmtPhone(c.phone)):'<span class="muted">none</span>')+'</dd>'+
+        '<dt>Email</dt><dd>'+(c.email?esc(c.email):'<span class="muted">none</span>')+'</dd>'+
+        '<dt>Groups</dt><dd>'+(groups.length?groups.map(function(g){return '<span class="chip">'+esc(g.name)+'</span>'}).join(''):'<span class="muted">none</span>')+'</dd>'+
+        '<dt>SMS permission</dt><dd>'+consent+'</dd>'+
+        '<dt>Added</dt><dd>'+esc(fmtDateTime(c.created_at))+'</dd>'+
+      '</dl>'+
+    '</div>';
+
+    h+='<div class="card"><h2>Personal notes</h2>'+
+      '<textarea id="notes" rows="3">'+esc(c.notes||'')+'</textarea>'+
+      '<div class="btnrow" style="margin-top:8px"><button class="btn small" id="saveNotes">Save notes</button></div>'+
+    '</div>';
+
+    h+='<div class="card"><h2>Meetings invited to ('+invited.length+')</h2>';
+    if(!invited.length)h+='<div class="empty">Not invited to any meetings yet.</div>';
+    else{
+      h+='<div class="tblwrap"><table class="tbl"><tr><th>Meeting</th><th>Date</th><th>Status</th></tr>';
+      invited.forEach(function(m){
+        h+='<tr><td><a href="meeting.html?id='+encodeURIComponent(m.id)+'">'+esc(m.title)+'</a></td>'+
+          '<td>'+esc(fmtDate(m.meeting_date))+' '+esc(fmtTime(m.start_time))+'</td>'+
+          '<td><span class="badge '+(m.status==='scheduled'?'ok':'')+'">'+esc(m.status)+'</span></td></tr>';
+      });
+      h+='</table></div>';
+    }
+    h+='</div>';
+
+    h+='<div class="card"><h2>Messages ('+messages.length+')</h2>';
+    if(!messages.length)h+='<div class="empty">No messages sent to this person yet.</div>';
+    else{
+      h+='<div class="tblwrap"><table class="tbl"><tr><th>When</th><th>Type</th><th>Message</th><th>Status</th></tr>';
+      messages.forEach(function(m){
+        var st=m.status||'queued';
+        var cls=st==='delivered'?'ok':(st==='failed'?'err':(st==='sent'?'info':''));
+        h+='<tr><td class="small">'+esc(fmtDateTime(m.sent_at||m.created_at))+'</td>'+
+          '<td class="small">'+esc(m.kind||'')+'</td>'+
+          '<td class="small" style="max-width:320px">'+esc((m.body||'').slice(0,140))+((m.body||'').length>140?'...':'')+'</td>'+
+          '<td><span class="badge '+cls+'">'+esc(st)+'</span>'+(m.error?'<div class="muted small">'+esc(m.error)+'</div>':'')+'</td></tr>';
+      });
+      h+='</table></div>';
+    }
+    h+='</div>';
+
+    $('body').innerHTML=h;
+
+    $('editBtn').onclick=function(){location.href='contacts.html'};
+    $('saveNotes').onclick=function(){
+      var v=$('notes').value.trim();
+      api('contacts?id=eq.'+encodeURIComponent(cid),{method:'PATCH',body:{notes:v,updated_at:new Date().toISOString()},headers:{Prefer:'return=minimal'}})
+        .then(function(){audit('contact_notes_updated',{name:fullName(CONTACT)});toast('Notes saved')})
+        .catch(function(e){toast('Could not save: '+e.message)});
+    };
+  }).catch(function(e){
+    $('body').innerHTML='<div class="empty">Could not load this contact: '+esc(e.message)+'</div>';
+  });
+}
+</script>
+</body>
+</html>
