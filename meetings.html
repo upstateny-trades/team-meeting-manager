@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meetings - Team Meeting Manager</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<nav class="topnav" id="topnav"></nav>
+<div class="wrap">
+  <h1>Meetings</h1>
+
+  <div class="card" id="zoomCard">
+    <h2>Zoom connection</h2>
+    <div id="zoomStatus"><p class="muted">Checking...</p></div>
+  </div>
+
+  <div class="sectionhead"><h2>Upcoming meetings</h2></div>
+  <div class="card" style="padding:6px 18px"><div id="upcomingBody"><div class="empty">Loading...</div></div></div>
+
+  <div class="sectionhead"><h2>Meeting history</h2></div>
+  <div class="card" style="padding:6px 18px"><div id="historyBody"><div class="empty">Loading...</div></div></div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+renderNav('meetings');
+requireAuth().then(load);
+
+function load(){
+  Promise.all([
+    api('integration_settings?provider=eq.zoom&select=*&limit=1'),
+    api('meetings?select=id,title,meeting_date,start_time,duration_minutes,timezone,status,zoom_join_url,recurrence,created_at&order=meeting_date.desc,start_time.desc&limit=500')
+  ]).then(function(r){
+    var zoom=r[0]||[];
+    var meetings=r[1]||[];
+
+    if(zoom.length&&zoom[0].status==='connected'){
+      $('zoomStatus').innerHTML='<p><span class="badge ok">Connected</span> '+esc(zoom[0].account_label||'')+'</p>';
+    }else{
+      $('zoomStatus').innerHTML=
+        '<p class="muted">Connect a Zoom account to create meetings with real Zoom links and send invitations. '+
+        'Zoom connection is being set up and will be available in the next update.</p>'+
+        '<button class="btn" disabled>CONNECT MY ZOOM ACCOUNT</button>'+
+        '<p class="hint">You will approve the connection on Zoom\'s website - your Zoom password is never asked for or stored here.</p>';
+    }
+
+    var today=new Date();
+    var tstr=today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0');
+    var upcoming=meetings.filter(function(m){return m.status==='scheduled'&&m.meeting_date>=tstr}).reverse();
+    var past=meetings.filter(function(m){return !(m.status==='scheduled'&&m.meeting_date>=tstr)});
+
+    function rows(list,emptyText){
+      if(!list.length)return '<div class="empty">'+emptyText+'</div>';
+      var h='<div class="tblwrap"><table class="tbl"><tr><th>Meeting</th><th>Date</th><th>Time</th><th>Status</th><th>Zoom link</th></tr>';
+      list.forEach(function(m){
+        h+='<tr><td><a href="meeting.html?id='+encodeURIComponent(m.id)+'"><b>'+esc(m.title)+'</b></a>'+
+          (m.recurrence==='weekly'?'<br><span class="badge info">Weekly</span>':'')+'</td>'+
+          '<td>'+esc(fmtDate(m.meeting_date))+'</td><td>'+esc(fmtTime(m.start_time))+'</td>'+
+          '<td><span class="badge '+(m.status==='scheduled'?'ok':'')+'">'+esc(m.status)+'</span></td>'+
+          '<td>'+(m.zoom_join_url?'<a href="'+esc(m.zoom_join_url)+'" target="_blank" rel="noopener">Join link</a>':'<span class="muted">&ndash;</span>')+'</td></tr>';
+      });
+      return h+'</table></div>';
+    }
+    $('upcomingBody').innerHTML=rows(upcoming,'No upcoming meetings. Once Zoom is connected you can create your first meeting here.');
+    $('historyBody').innerHTML=rows(past,'No past meetings yet.');
+  }).catch(function(e){
+    $('upcomingBody').innerHTML='<div class="empty">Could not load meetings: '+esc(e.message)+'</div>';
+    $('historyBody').innerHTML='';
+    $('zoomStatus').innerHTML='<p class="muted">Could not check the Zoom connection.</p>';
+  });
+}
+</script>
+</body>
+</html>
