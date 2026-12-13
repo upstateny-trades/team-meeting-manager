@@ -66,7 +66,9 @@ function api(path,opts){
   return pre.then(function(){
     var h=Object.assign({
       apikey:SUPABASE_KEY,
-      Authorization:'Bearer '+(auth&&auth.access_token)
+      Authorization:'Bearer '+(auth&&auth.access_token),
+      'Accept-Profile':SUPABASE_PROFILE,
+      'Content-Profile':SUPABASE_PROFILE
     },opts.headers||{});
     if(opts.body&&!h['Content-Type'])h['Content-Type']='application/json';
     return fetch(SUPABASE_URL+'/rest/v1/'+path,{
