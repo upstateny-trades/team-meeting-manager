@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dashboard - Team Meeting Manager</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<nav class="topnav" id="topnav"></nav>
+<div class="wrap">
+
+  <h1>Dashboard</h1>
+
+  <a class="btn big" href="meetings.html">CREATE NEW MEETING</a>
+
+  <div class="statgrid">
+    <div class="stat"><div class="num" id="stTotal">&ndash;</div><div class="lbl">Team members</div></div>
+    <div class="stat"><div class="num" id="stActive">&ndash;</div><div class="lbl">Active members</div></div>
+    <div class="stat"><div class="num" id="stUpcoming">&ndash;</div><div class="lbl">Upcoming meetings</div></div>
+    <div class="stat"><div class="num" id="stInvites">&ndash;</div><div class="lbl">Invitations sent</div></div>
+    <div class="stat"><div class="num" id="stDelivered">&ndash;</div><div class="lbl">Messages delivered</div><div class="sub" id="stDeliveryDetail"></div></div>
+    <div class="stat"><div class="num" id="stFailed">&ndash;</div><div class="lbl">Messages failed</div></div>
+  </div>
+
+  <div class="card" id="recentCard" style="display:none">
+    <h2>Most recently created meeting</h2>
+    <div id="recentBody"></div>
+  </div>
+
+  <div class="sectionhead">
+    <h2>Upcoming meetings</h2>
+    <a class="btn small ghost" href="meetings.html">All meetings</a>
+  </div>
+  <div class="card" style="padding:6px 18px">
+    <div id="upcomingBody"><div class="empty">Loading...</div></div>
+  </div>
+
+</div>
+<div class="toast" id="toast"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+renderNav('dashboard');
+requireAuth().then(load);
+
+function todayStr(){
+  var d=new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+
+function load(){
+  var today=todayStr();
+  var pContacts=api('contacts?select=id,active&limit=10000');
+  var pUpcoming=api('meetings?select=id,title,meeting_date,start_time,duration_minutes,timezone,status,zoom_join_url,recurrence&status=eq.scheduled&order=meeting_date.asc,start_time.asc&limit=100');
+  var pRecent=api('meetings?select=id,title,meeting_date,start_time,timezone,created_at&order=created_at.desc&limit=1');
+  var pMessages=api('messages?select=id,kind,status&limit=10000');
+
+  Promise.all([pContacts,pUpcoming,pRecent,pMessages]).then(function(r){
+    var contacts=r[0]||[],upcoming=r[1]||[],recent=r[2]||[],messages=r[3]||[];
+
+    $('stTotal').textContent=contacts.length;
+    $('stActive').textContent=contacts.filter(function(c){return c.active}).length;
+    $('stUpcoming').textContent=upcoming.length;
+
+    var invites=messages.filter(function(m){return m.kind==='invitation'&&m.status!=='failed'});
+    var delivered=messages.filter(function(m){return m.status==='delivered'}).length;
+    var failed=messages.filter(function(m){return m.status==='failed'}).length;
+    var sent=messages.filter(function(m){return m.status==='sent'}).length;
+    $('stInvites').textContent=invites.length;
+    $('stDelivered').textContent=delivered;
+    $('stFailed').textContent=failed;
+    var detail=[];
+    if(sent)detail.push(sent+' sent');
+    if(failed)detail.push(failed+' failed');
+    $('stDeliveryDetail').textContent=detail.length?detail.join(' · '):'No messages yet';
+
+    if(recent.length){
+      var m=recent[0];
+      $('recentCard').style.display='block';
+      $('recentBody').innerHTML=
+        '<p style="margin:.2em 0"><b>'+esc(m.title)+'</b></p>'+
+        '<p class="muted small">'+esc(fmtDate(m.meeting_date))+' at '+esc(fmtTime(m.start_time))+
+        (m.timezone?' ('+esc(m.timezone)+')':'')+'</p>';
+    }
+
+    if(!upcoming.length){
+      $('upcomingBody').innerHTML='<div class="empty">No upcoming meetings yet.<br>Use the CREATE NEW MEETING button to schedule your first one.</div>';
+      return;
+    }
+    var h='<div class="tblwrap"><table class="tbl"><tr><th>Meeting</th><th>Date</th><th>Time</th><th>Status</th><th>Invites</th><th>Zoom link</th></tr>';
+    upcoming.forEach(function(m){
+      h+='<tr>'+
+        '<td><a href="meeting.html?id='+encodeURIComponent(m.id)+'"><b>'+esc(m.title)+'</b></a>'+
+          (m.recurrence==='weekly'?'<br><span class="badge info">Weekly</span>':'')+'</td>'+
+        '<td>'+esc(fmtDate(m.meeting_date))+'</td>'+
+        '<td>'+esc(fmtTime(m.start_time))+'</td>'+
+        '<td><span class="badge ok">'+esc(m.status)+'</span></td>'+
+        '<td class="invite-count" data-mid="'+esc(m.id)+'">&ndash;</td>'+
+        '<td>'+(m.zoom_join_url?'<a href="'+esc(m.zoom_join_url)+'" target="_blank" rel="noopener">Join link</a>':'<span class="muted">&ndash;</span>')+'</td>'+
+      '</tr>';
+    });
+    h+='</table></div>';
+    $('upcomingBody').innerHTML=h;
+
+    /* invitation counts per meeting */
+    api('messages?select=meeting_id&kind=eq.invitation&limit=10000').then(function(ms){
+      var counts={};
+      (ms||[]).forEach(function(x){if(x.meeting_id)counts[x.meeting_id]=(counts[x.meeting_id]||0)+1});
+      Array.prototype.forEach.call(document.querySelectorAll('.invite-count'),function(td){
+        var n=counts[td.getAttribute('data-mid')]||0;
+        td.textContent=n;
+      });
+    }).catch(function(){});
+  }).catch(function(e){
+    $('upcomingBody').innerHTML='<div class="empty">Could not load the dashboard: '+esc(e.message)+'</div>';
+  });
+}
+</script>
+</body>
+</html>
