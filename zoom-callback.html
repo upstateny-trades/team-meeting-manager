@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connecting Zoom - Team Meeting Manager</title>
+<link rel="stylesheet" href="styles.css?v=20261213a">
+</head>
+<body>
+<nav class="topnav" id="topnav"></nav>
+<div class="wrap">
+  <div class="card" style="max-width:480px;margin:8vh auto 0">
+    <h1>Connecting your Zoom account</h1>
+    <p class="muted" id="status">Finishing the connection...</p>
+    <p id="again" style="display:none"><a class="btn" href="meetings.html">Back to Meetings</a></p>
+  </div>
+</div>
+<script src="config.js?v=20261213a"></script>
+<script src="app.js?v=20261213a"></script>
+<script>
+var code=(location.search.match(/[?&]code=([^&]+)/)||[])[1];
+if(!code){
+  $('status').textContent='Zoom did not return an authorization code. Try connecting again.';
+  $('again').style.display='block';
+}else{
+  requireAuth().then(function(){
+    return fetch(SUPABASE_URL+'/functions/v1/zoom-exchange',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+auth.access_token,apikey:SUPABASE_KEY,'Content-Type':'application/json'},
+      body:JSON.stringify({code:code,redirect_uri:location.origin+location.pathname})
+    }).then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})});
+  }).then(function(res){
+    if(res.ok&&res.body&&res.body.ok){
+      audit('zoom_connected',{account_label:res.body.account_label||''});
+      $('status').innerHTML='<b>Zoom connected'+(res.body.account_label?': '+esc(res.body.account_label):'')+'.</b><br>Taking you back...';
+      setTimeout(function(){location.href='meetings.html'},1500);
+    }else{
+      $('status').textContent='The connection could not be completed: '+((res.body&&res.body.error)||'unknown error');
+      $('again').style.display='block';
+    }
+  }).catch(function(e){
+    $('status').textContent='The connection could not be completed: '+e.message;
+    $('again').style.display='block';
+  });
+}
+</script>
+</body>
+</html>
