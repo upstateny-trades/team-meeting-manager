@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Send invitations - Team Meeting Manager</title>
+<link rel="stylesheet" href="styles.css?v=20261213a">
+<style>
+  .varbtn{background:#fff;border:1px solid var(--line);border-radius:7px;padding:4px 9px;font-size:.78rem;cursor:pointer;margin:0 4px 4px 0;font-family:ui-monospace,monospace}
+  .varbtn:hover{background:var(--accent-soft)}
+  .previewbox{background:#f2f4f1;border:1px solid var(--line);border-radius:14px;padding:14px 16px;white-space:pre-wrap;font-size:.92rem;max-width:340px}
+  .countgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin:12px 0}
+</style>
+</head>
+<body>
+<nav class="topnav" id="topnav"></nav>
+<div class="wrap">
+  <p><a href="meetings.html">&larr; Meetings</a></p>
+  <h1>Send invitations</h1>
+  <div id="body"><div class="empty">Loading...</div></div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="config.js?v=20261213a"></script>
+<script src="app.js?v=20261213a"></script>
+<script>
+renderNav('meetings');
+var mid=(location.search.match(/[?&]id=([^&]+)/)||[])[1];
+var MEETING=null,RECIPIENTS=[],TEMPLATES=[],CURRENT_TPL=null;
+
+if(!mid){$('body').innerHTML='<div class="empty">No meeting selected.</div>'}
+else requireAuth().then(load);
+
+var VARS=['first_name','last_name','meeting_title','meeting_date','meeting_time','meeting_timezone','meeting_description','zoom_join_url','personal_note'];
+
+function personalize(tpl,c,m){
+  var first=(c.first_name||'').trim()||'there';
+  var d=m.meeting_date?new Date(m.meeting_date+'T12:00:00'):null;
+  var dateStr=d?d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}):'';
+  var timeStr=fmtTime(m.start_time);
+  return tpl
+    .split('{{first_name}}').join(first)
+    .split('{{last_name}}').join((c.last_name||'').trim())
+    .split('{{meeting_title}}').join(m.title||'')
+    .split('{{meeting_date}}').join(dateStr)
+    .split('{{meeting_time}}').join(timeStr)
+    .split('{{meeting_timezone}}').join(m.timezone||'')
+    .split('{{meeting_description}}').join(m.description||'')
+    .split('{{zoom_join_url}}').join(m.zoom_join_url||'')
+    .split('{{personal_note}}').join((c.notes||'').split('\n')[0]);
+}
+
+function eligible(c){return c.active&&!c.sms_opted_out&&c.sms_consent&&c.phone_digits}
+
+function load(){
+  Promise.all([
+    api('meetings?id=eq.'+encodeURIComponent(mid)+'&select=*'),
+    api('meeting_recipients?meeting_id=eq.'+encodeURIComponent(mid)+'&select=contact_id'),
+    api('templates?select=*&order=created_at.asc&limit=100')
+  ]).then(function(r){
+    if(!r[0]||!r[0].length){$('body').innerHTML='<div class="empty">Meeting not found.</div>';return}
+    MEETING=r[0][0];
+    var ids=(r[1]||[]).map(function(x){return x.contact_id});
+    TEMPLATES=r[2]||[];
+    var next=function(){
+      var elig=RECIPIENTS.filter(eligible);
+      var noPhone=RECIPIENTS.filter(function(c){return !c.phone_digits}).length;
+      var opted=RECIPIENTS.filter(function(c){return c.sms_opted_out}).length;
+      var noConsent=RECIPIENTS.filter(function(c){return !c.sms_consent&&!c.sms_opted_out}).length;
+
+      var h='<div class="card">'+
+        '<h2>'+esc(MEETING.title)+'</h2>'+
+        '<p class="muted">'+esc(fmtDate(MEETING.meeting_date))+' at '+esc(fmtTime(MEETING.start_time))+
+        (MEETING.timezone?' ('+esc(MEETING.timezone)+')':'')+'</p>'+
+        '<p>'+(MEETING.zoom_join_url?'<a href="'+esc(MEETING.zoom_join_url)+'" target="_blank" rel="noopener">'+esc(MEETING.zoom_join_url)+'</a>':'<span class="badge err">No Zoom link yet</span>')+'</p>'+
+      '</div>';
+
+      h+='<div class="card"><h2>1. Message</h2>'+
+        '<label for="tplSel">Template</label>'+
+        '<select id="tplSel"></select>'+
+        '<div style="margin:8px 0">'+VARS.map(function(v){return '<button class="varbtn" data-var="'+v+'">{{'+v+'}}</button>'}).join('')+'</div>'+
+        '<textarea id="tplBody" rows="9"></textarea>'+
+        '<div class="btnrow" style="margin-top:8px">'+
+          '<input type="text" id="tplName" placeholder="Template name" style="max-width:200px">'+
+          '<button class="btn small ghost" id="saveTpl">Save template</button>'+
+        '</div></div>';
+
+      h+='<div class="card"><h2>2. Preview</h2>'+
+        '<label for="prevSel">Show message for</label>'+
+        '<select id="prevSel"></select>'+
+        '<div class="previewbox" id="previewBox" style="margin-top:10px"></div></div>';
+
+      h+='<div class="card"><h2>3. Review</h2>'+
+        '<div class="countgrid">'+
+          '<div class="stat"><div class="num">'+RECIPIENTS.length+'</div><div class="lbl">Selected</div></div>'+
+          '<div class="stat"><div class="num" style="color:var(--ok)">'+elig.length+'</div><div class="lbl">Eligible for SMS</div></div>'+
+          '<div class="stat"><div class="num">'+noPhone+'</div><div class="lbl">Missing phone</div></div>'+
+          '<div class="stat"><div class="num">'+(opted||0)+'</div><div class="lbl">Opted out</div></div>'+
+          '<div class="stat"><div class="num">'+noConsent+'</div><div class="lbl">No SMS permission</div></div>'+
+        '</div>'+
+        '<p class="hint">Only eligible contacts get a message - people who opted out or have no SMS permission are never texted.</p></div>';
+
+      h+='<div class="card"><h2>4. Test and send</h2>'+
+        '<div class="notice err" id="sendErr"></div>'+
+        '<label for="testPhone">Send a test message first (your own number)</label>'+
+        '<div class="btnrow"><input type="tel" id="testPhone" placeholder="(845) 555-0123" style="max-width:220px">'+
+        '<button class="btn small ghost" id="testBtn">Send test SMS</button></div>'+
+        '<div class="notice warn" id="confirmBox" style="margin-top:16px">'+
+          '<b>Ready?</b> This will text '+elig.length+' '+(elig.length===1?'person':'people')+' a personal message with the Zoom link, each as a separate private text.'+
+        '</div>'+
+        '<button class="btn big" id="sendBtn">CONFIRM AND SEND INVITATIONS</button>'+
+        '<div id="sendResults" style="margin-top:10px"></div></div>';
+
+      $('body').innerHTML=h;
+
+      /* templates dropdown */
+      var sel=$('tplSel');
+      sel.innerHTML=TEMPLATES.map(function(t){return '<option value="'+esc(t.id)+'">'+esc(t.name)+(t.is_default?' (default)':'')+'</option>'}).join('')+
+        '<option value="">-- new message --</option>';
+      if(TEMPLATES.length){
+        var def=TEMPLATES.filter(function(t){return t.is_default})[0]||TEMPLATES[0];
+        sel.value=def.id;
+        $('tplBody').value=def.body;
+        $('tplName').value=def.name;
+        CURRENT_TPL=def;
+      }
+      sel.addEventListener('change',function(){
+        var t=TEMPLATES.filter(function(x){return x.id===sel.value})[0];
+        CURRENT_TPL=t||null;
+        $('tplBody').value=t?t.body:'';
+        $('tplName').value=t?t.name:'';
+        renderPreview();
+      });
+      $('tplBody').addEventListener('input',renderPreview);
+      Array.prototype.forEach.call(document.querySelectorAll('.varbtn'),function(b){
+        b.onclick=function(){
+          var ta=$('tplBody'),v='{{'+b.getAttribute('data-var')+'}}';
+          var s=ta.selectionStart||ta.value.length;
+          ta.value=ta.value.slice(0,s)+v+ta.value.slice(s);
+          renderPreview();
+        };
+      });
+      $('saveTpl').onclick=saveTemplate;
+
+      /* preview dropdown */
+      var ps=$('prevSel');
+      ps.innerHTML=RECIPIENTS.map(function(c){return '<option value="'+esc(c.id)+'">'+esc(fullName(c))+'</option>'}).join('');
+      ps.addEventListener('change',renderPreview);
+      renderPreview();
+
+      $('testBtn').onclick=sendTest;
+      $('sendBtn').onclick=sendAll;
+    };
+    if(ids.length){
+      api('contacts?id=in.('+ids.join(',')+')&select=*').then(function(cs){RECIPIENTS=cs||[];next()});
+    }else{RECIPIENTS=[];next()}
+  }).catch(function(e){
+    $('body').innerHTML='<div class="empty">Could not load: '+esc(e.message)+'</div>';
+  });
+}
+
+function renderPreview(){
+  var c=RECIPIENTS.filter(function(x){return x.id===$('prevSel').value})[0]||RECIPIENTS[0];
+  if(!c){$('previewBox').textContent='(no recipients)';return}
+  $('previewBox').textContent=personalize($('tplBody').value,c,MEETING);
+}
+
+function saveTemplate(){
+  var name=$('tplName').value.trim()||'Untitled template';
+  var body=$('tplBody').value;
+  if(CURRENT_TPL){
+    api('templates?id=eq.'+encodeURIComponent(CURRENT_TPL.id),{method:'PATCH',body:{name:name,body:body},headers:{Prefer:'return=representation'}}).then(function(r){
+      CURRENT_TPL=r[0];
+      var i=TEMPLATES.findIndex(function(x){return x.id===CURRENT_TPL.id});
+      if(i>=0)TEMPLATES[i]=CURRENT_TPL;
+      var opt=$('tplSel').querySelector('option[value="'+CURRENT_TPL.id+'"]');
+      if(opt)opt.textContent=name+(CURRENT_TPL.is_default?' (default)':'');
+      audit('template_saved',{name:name});
+      toast('Template saved');
+    }).catch(function(e){toast('Could not save: '+e.message)});
+  }else{
+    api('templates',{method:'POST',body:{name:name,body:body},headers:{Prefer:'return=representation'}}).then(function(r){
+      TEMPLATES.push(r[0]);CURRENT_TPL=r[0];
+      var o=document.createElement('option');o.value=r[0].id;o.textContent=name;
+      $('tplSel').insertBefore(o,$('tplSel').lastChild);
+      $('tplSel').value=r[0].id;
+      audit('template_saved',{name:name});
+      toast('Template saved');
+    }).catch(function(e){toast('Could not save: '+e.message)});
+  }
+}
+
+function sendTest(){
+  var p=phoneDigits($('testPhone').value);
+  if(p.length!==10){toast('Enter your full 10-digit mobile number');return}
+  $('sendErr').style.display='none';
+  var c={first_name:'there',last_name:'',notes:''};
+  var sample=RECIPIENTS[0]||c;
+  var body=personalize($('tplBody').value,sample,MEETING);
+  var b=$('testBtn');b.disabled=true;b.textContent='Sending...';
+  fetch(SUPABASE_URL+'/functions/v1/twilio-send',{
+    method:'POST',
+    headers:{Authorization:'Bearer '+auth.access_token,apikey:SUPABASE_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify({meeting_id:mid,template_body:$('tplBody').value,kind:'test',test_to:p})
+  }).then(function(r){return r.json()}).then(function(j){
+    b.disabled=false;b.textContent='Send test SMS';
+    if(j&&j.ok)toast('Test message sent - check your phone');
+    else{var e=$('sendErr');e.textContent='Test failed: '+((j&&j.error)||'unknown error');e.style.display='block'}
+  }).catch(function(e){
+    b.disabled=false;b.textContent='Send test SMS';
+    var el=$('sendErr');el.textContent='Test failed: '+e.message;el.style.display='block';
+  });
+}
+
+function sendAll(){
+  var elig=RECIPIENTS.filter(eligible).length;
+  if(!elig){toast('No eligible recipients');return}
+  if(!confirm('Send the invitation now to '+elig+' '+(elig===1?'person':'people')+'?'))return;
+  var b=$('sendBtn');b.disabled=true;b.textContent='Sending...';
+  $('sendErr').style.display='none';
+  fetch(SUPABASE_URL+'/functions/v1/twilio-send',{
+    method:'POST',
+    headers:{Authorization:'Bearer '+auth.access_token,apikey:SUPABASE_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify({meeting_id:mid,template_body:$('tplBody').value,kind:'invitation'})
+  }).then(function(r){return r.json()}).then(function(j){
+    b.disabled=false;b.textContent='CONFIRM AND SEND INVITATIONS';
+    if(j&&j.ok){
+      audit('invitations_sent',{meeting_id:mid,results:j.results});
+      var ok=j.results.filter(function(x){return x.status==='sent'}).length;
+      var skipped=j.results.filter(function(x){return x.status==='skipped'||x.skipped}).length;
+      var failed=j.results.filter(function(x){return x.status==='failed'}).length;
+      $('sendResults').innerHTML='<div class="notice '+(failed?'warn':'ok')+'">Sent to '+ok+', skipped '+skipped+', failed '+failed+'. <a href="meeting.html?id='+encodeURIComponent(mid)+'">Open the meeting</a> to watch delivery status.</div>';
+    }else{
+      var e=$('sendErr');e.textContent='Sending failed: '+((j&&j.error)||'unknown error');e.style.display='block';
+    }
+  }).catch(function(e){
+    b.disabled=false;b.textContent='CONFIRM AND SEND INVITATIONS';
+    var el=$('sendErr');el.textContent='Sending failed: '+e.message;el.style.display='block';
+  });
+}
+</script>
+</body>
+</html>
