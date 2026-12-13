@@ -7,4 +7,4 @@ var SUPABASE_PROFILE = 'tmm';
 var TMM_AUTH_KEY = 'tmm_auth_v1';
 var APP_NAME = 'Team Meeting Manager';
 /* Set once the Zoom OAuth app is created (not a secret). */
-var ZOOM_CLIENT_ID = '__ZOOM_CLIENT_ID__';
+var ZOOM_CLIENT_ID = 'GLx2gYNyTiySIOTMC3YKA';
