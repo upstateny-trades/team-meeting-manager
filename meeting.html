@@ -51,6 +51,10 @@ function load(){
         (m.zoom_join_url?'':'<div style="margin-top:12px"><button class="btn small" id="retryZoom">Create Zoom link</button> <span class="hint" id="retryMsg"></span></div>')+
       '</div>';
 
+      if(m.status==='scheduled'&&m.zoom_join_url&&recipIds.length){
+        h+='<div class="card" style="text-align:center"><a class="btn big" href="send.html?id='+encodeURIComponent(mid)+'" style="max-width:420px;margin:4px auto">SEND INVITATIONS</a></div>';
+      }
+
       h+='<div class="card"><h2>Invited ('+recipIds.length+')</h2>';
       if(!recipIds.length)h+='<div class="empty">No one was selected for invitations.</div>';
       else{
