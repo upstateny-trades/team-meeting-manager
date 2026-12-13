@@ -53,6 +53,7 @@ function load(){
         '<div style="flex:1;min-width:180px"><h1 style="margin:0">'+esc(fullName(c))+'</h1>'+
         '<div class="muted small">'+(c.active?'<span class="badge ok">Active</span>':'<span class="badge">Inactive</span>')+'</div></div>'+
         '<button class="btn small ghost" id="editBtn">Edit</button>'+
+        '<button class="btn small danger" id="delBtn">Delete</button>'+
       '</div>'+
       '<dl class="kv" style="margin-top:16px">'+
         '<dt>Phone</dt><dd>'+(c.phone?esc(fmtPhone(c.phone)):'<span class="muted">none</span>')+'</dd>'+
@@ -100,6 +101,15 @@ function load(){
     $('body').innerHTML=h;
 
     $('editBtn').onclick=function(){location.href='contacts.html'};
+    $('delBtn').onclick=function(){
+      if(!confirm('Delete '+fullName(CONTACT)+'? This also removes their group memberships. Messages sent to them stay in history.'))return;
+      api('contact_groups?contact_id=eq.'+encodeURIComponent(cid),{method:'DELETE'}).then(function(){
+        return api('contacts?id=eq.'+encodeURIComponent(cid),{method:'DELETE'});
+      }).then(function(){
+        audit('contact_deleted',{name:fullName(CONTACT)});
+        location.href='contacts.html';
+      }).catch(function(e){toast('Could not delete: '+e.message)});
+    };
     $('saveNotes').onclick=function(){
       var v=$('notes').value.trim();
       api('contacts?id=eq.'+encodeURIComponent(cid),{method:'PATCH',body:{notes:v,updated_at:new Date().toISOString()},headers:{Prefer:'return=minimal'}})
