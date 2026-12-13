@@ -16,7 +16,7 @@
     <div id="zoomStatus"><p class="muted">Checking...</p></div>
   </div>
 
-  <div class="sectionhead"><h2>Upcoming meetings</h2></div>
+  <div class="sectionhead"><h2>Upcoming meetings</h2><a class="btn small" href="meeting-new.html" id="newMeetingBtn" style="display:none">+ New meeting</a></div>
   <div class="card" style="padding:6px 18px"><div id="upcomingBody"><div class="empty">Loading...</div></div></div>
 
   <div class="sectionhead"><h2>Meeting history</h2></div>
@@ -36,13 +36,23 @@ function load(){
   ]).then(function(r){
     var zoom=r[0]||[];
     var meetings=r[1]||[];
+    var zoomConnected=!!(zoom.length&&zoom[0].status==='connected');
 
     if(zoom.length&&zoom[0].status==='connected'){
-      $('zoomStatus').innerHTML='<p><span class="badge ok">Connected</span> '+esc(zoom[0].account_label||'')+'</p>';
+      $('newMeetingBtn').style.display='inline-block';
+      $('zoomStatus').innerHTML='<p><span class="badge ok">Connected</span> Zoom account: <b>'+esc(zoom[0].account_label||'')+'</b></p>'+
+        '<div class="btnrow"><a class="btn" href="meeting-new.html">Create new meeting</a></div>';
+    }else if(typeof ZOOM_CLIENT_ID==='string'&&ZOOM_CLIENT_ID.length>5&&ZOOM_CLIENT_ID.charAt(0)!=='_'){
+      var cb=location.origin+location.pathname.replace(/[^/]*$/,'')+'zoom-callback.html';
+      var url='https://zoom.us/oauth/authorize?response_type=code&client_id='+encodeURIComponent(ZOOM_CLIENT_ID)+'&redirect_uri='+encodeURIComponent(cb);
+      $('zoomStatus').innerHTML=
+        '<p class="muted">Connect your Zoom account to create meetings with real Zoom links. The app never asks for or stores your Zoom password.</p>'+
+        '<a class="btn" href="'+esc(url)+'">CONNECT MY ZOOM ACCOUNT</a>'+
+        '<p class="hint">You approve the connection on Zoom\'s website, then come straight back here.</p>';
     }else{
       $('zoomStatus').innerHTML=
         '<p class="muted">Connect a Zoom account to create meetings with real Zoom links and send invitations. '+
-        'Zoom connection is being set up and will be available in the next update.</p>'+
+        'Zoom connection is being set up and will be available shortly.</p>'+
         '<button class="btn" disabled>CONNECT MY ZOOM ACCOUNT</button>'+
         '<p class="hint">You will approve the connection on Zoom\'s website - your Zoom password is never asked for or stored here.</p>';
     }
@@ -64,7 +74,7 @@ function load(){
       });
       return h+'</table></div>';
     }
-    $('upcomingBody').innerHTML=rows(upcoming,'No upcoming meetings. Once Zoom is connected you can create your first meeting here.');
+    $('upcomingBody').innerHTML=rows(upcoming,zoomConnected?'No upcoming meetings. Tap "+ New meeting" to schedule your first one.':'No upcoming meetings. Once Zoom is connected you can create your first meeting here.');
     $('historyBody').innerHTML=rows(past,'No past meetings yet.');
   }).catch(function(e){
     $('upcomingBody').innerHTML='<div class="empty">Could not load meetings: '+esc(e.message)+'</div>';
