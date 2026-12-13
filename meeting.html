@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meeting - Team Meeting Manager</title>
+<link rel="stylesheet" href="styles.css?v=20261213a">
+</head>
+<body>
+<nav class="topnav" id="topnav"></nav>
+<div class="wrap">
+  <p><a href="meetings.html">&larr; Meetings</a></p>
+  <div id="body"><div class="empty">Loading...</div></div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="config.js?v=20261213a"></script>
+<script src="app.js?v=20261213a"></script>
+<script>
+renderNav('meetings');
+var mid=(location.search.match(/[?&]id=([^&]+)/)||[])[1];
+if(!mid){$('body').innerHTML='<div class="empty">No meeting selected.</div>'}
+else requireAuth().then(load);
+
+function load(){
+  Promise.all([
+    api('meetings?id=eq.'+encodeURIComponent(mid)+'&select=*'),
+    api('meeting_recipients?meeting_id=eq.'+encodeURIComponent(mid)+'&select=contact_id'),
+    api('messages?meeting_id=eq.'+encodeURIComponent(mid)+'&select=id,contact_id,kind,body,status,error,sent_at,created_at&order=created_at.desc&limit=500')
+  ]).then(function(r){
+    if(!r[0]||!r[0].length){$('body').innerHTML='<div class="empty">Meeting not found.</div>';return}
+    var m=r[0][0];
+    var recipIds=(r[1]||[]).map(function(x){return x.contact_id});
+    var messages=r[2]||[];
+
+    var render=function(contacts){
+      var byId={};contacts.forEach(function(c){byId[c.id]=c});
+      var h='<div class="card">'+
+        '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap">'+
+          '<div><h1 style="margin:0">'+esc(m.title)+'</h1>'+
+          '<p class="muted" style="margin:.3em 0">'+esc(fmtDate(m.meeting_date))+' at '+esc(fmtTime(m.start_time))+
+          ' · '+m.duration_minutes+' min · '+esc(m.timezone||'')+
+          (m.recurrence==='weekly'?' · <span class="badge info">Weekly</span>':'')+'</p></div>'+
+          '<span class="badge '+(m.status==='scheduled'?'ok':'err')+'">'+esc(m.status)+'</span>'+
+        '</div>'+
+        '<dl class="kv" style="margin-top:12px">'+
+          '<dt>Zoom link</dt><dd>'+(m.zoom_join_url?'<a href="'+esc(m.zoom_join_url)+'" target="_blank" rel="noopener">'+esc(m.zoom_join_url)+'</a>':'<span class="muted">not created yet</span>')+'</dd>'+
+          (m.description?'<dt>Description</dt><dd>'+esc(m.description)+'</dd>':'')+
+          (m.agenda?'<dt>Agenda</dt><dd>'+esc(m.agenda)+'</dd>':'')+
+          '<dt>Created</dt><dd>'+esc(fmtDateTime(m.created_at))+'</dd>'+
+        '</dl>'+
+        (m.zoom_join_url?'':'<div style="margin-top:12px"><button class="btn small" id="retryZoom">Create Zoom link</button> <span class="hint" id="retryMsg"></span></div>')+
+      '</div>';
+
+      h+='<div class="card"><h2>Invited ('+recipIds.length+')</h2>';
+      if(!recipIds.length)h+='<div class="empty">No one was selected for invitations.</div>';
+      else{
+        h+='<div class="tblwrap"><table class="tbl"><tr><th>Name</th><th>Phone</th><th>Messages</th></tr>';
+        recipIds.forEach(function(cid){
+          var c=byId[cid];
+          var ms=messages.filter(function(x){return x.contact_id===cid});
+          var status=ms.length?ms[0].status:'not sent';
+          var cls=status==='delivered'?'ok':(status==='failed'?'err':(status==='sent'?'info':''));
+          h+='<tr><td>'+(c?'<a href="contact.html?id='+encodeURIComponent(cid)+'">'+esc(fullName(c))+'</a>':'(removed)')+'</td>'+
+            '<td>'+(c?esc(fmtPhone(c.phone)):'')+'</td>'+
+            '<td><span class="badge '+cls+'">'+esc(status)+'</span></td></tr>';
+        });
+        h+='</table></div>';
+      }
+      h+='</div>';
+
+      h+='<div class="card"><h2>Message history ('+messages.length+')</h2>';
+      if(!messages.length)h+='<div class="empty">No messages sent for this meeting yet.</div>';
+      else{
+        h+='<div class="tblwrap"><table class="tbl"><tr><th>When</th><th>To</th><th>Type</th><th>Status</th></tr>';
+        messages.forEach(function(x){
+          var c=byId[x.contact_id];
+          var st=x.status||'queued';
+          var cls=st==='delivered'?'ok':(st==='failed'?'err':(st==='sent'?'info':''));
+          h+='<tr><td class="small">'+esc(fmtDateTime(x.sent_at||x.created_at))+'</td>'+
+            '<td>'+(c?esc(fullName(c)):'(removed)')+'</td>'+
+            '<td class="small">'+esc(x.kind||'')+'</td>'+
+            '<td><span class="badge '+cls+'">'+esc(st)+'</span>'+(x.error?'<div class="muted small">'+esc(x.error)+'</div>':'')+'</td></tr>';
+        });
+        h+='</table></div>';
+      }
+      h+='</div>';
+
+      $('body').innerHTML=h;
+
+      var retry=$('retryZoom');
+      if(retry)retry.onclick=function(){
+        retry.disabled=true;$('retryMsg').textContent='Creating...';
+        fetch(SUPABASE_URL+'/functions/v1/zoom-create-meeting',{
+          method:'POST',
+          headers:{Authorization:'Bearer '+auth.access_token,apikey:SUPABASE_KEY,'Content-Type':'application/json'},
+          body:JSON.stringify({meeting_id:mid})
+        }).then(function(r){return r.json()}).then(function(j){
+          if(j&&j.ok){location.reload()}
+          else{retry.disabled=false;$('retryMsg').textContent=(j&&j.error)||'Failed - try again'}
+        }).catch(function(e){retry.disabled=false;$('retryMsg').textContent=e.message});
+      };
+    };
+
+    if(recipIds.length){
+      api('contacts?select=id,first_name,last_name,phone&id=in.('+recipIds.join(',')+')').then(render);
+    }else render([]);
+  }).catch(function(e){
+    $('body').innerHTML='<div class="empty">Could not load this meeting: '+esc(e.message)+'</div>';
+  });
+}
+</script>
+</body>
+</html>
